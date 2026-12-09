@@ -1,0 +1,12 @@
+artifacts/
+models/
+data/*.csv
+data/*.gz
+submission.csv
+submission-top10.txt
+*.zip
+*.log
+.idea/
+.venv/
+__pycache__/
+*.pyc
