@@ -15,15 +15,16 @@ def main(art: str = "artifacts", data_dir: str = "data") -> None:
 
     print(f"train: {len(tr):,}, test: {len(te):,}")
     print("\nдни train:")
-    print(tr.groupby("day").agg(rows=("target", "size"),
-                                searches=("search_id", "nunique"),
-                                target_mean=("target", "mean"),
-                                positive_search_share=("target", lambda s: (s > 0).mean()))
-          .to_string())
+    pos_share = (tr.groupby(["day", "search_id"])["target"].max() > 0).groupby("day").mean()
+    days = tr.groupby("day").agg(rows=("target", "size"),
+                                 searches=("search_id", "nunique"),
+                                 target_mean=("target", "mean"))
+    days["positive_search_share"] = pos_share
+    print(days.to_string())
 
     if (Path(data_dir) / "test.csv.gz").exists():
         raw_tr = pd.read_csv(os.path.join(data_dir, "train.csv.gz"),
-                             usecols=["search_id", "item_id", "query"], nrows=1_000_000)
+                             usecols=["search_id", "item_id", "query"])
         raw_te = pd.read_csv(os.path.join(data_dir, "test.csv.gz"),
                              usecols=["search_id", "item_id", "query"])
         tr_items, te_items = set(raw_tr.item_id), set(raw_te.item_id)

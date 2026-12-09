@@ -1,4 +1,5 @@
 """Диагностика после валидации: важность признаков и худшие выдачи."""
+import json
 import os
 import pickle
 
@@ -6,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from rank.metrics import ndcg_per_query
-from rank.models import ENSEMBLE
+from rank.models import ENSEMBLE, rank_avg
 
 
 def main(art: str = "artifacts") -> None:
@@ -16,8 +17,10 @@ def main(art: str = "artifacts") -> None:
     z = np.load(path, allow_pickle=True)
     val = pd.DataFrame({"search_id": z["search_id"], "item_id": z["item_id"],
                         "target": z["target"]})
-    score = np.mean([pd.Series(z[n]).groupby(val["search_id"]).rank(pct=True).to_numpy()
-                     for n in ENSEMBLE], axis=0)
+    meta_path = os.path.join(art, "meta.json")
+    meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {}
+    weights = meta.get("weights")
+    score = rank_avg(val["search_id"], [z[n] for n in ENSEMBLE], weights)
     per_q = ndcg_per_query(val, score)
     print(f"выдач с действием: {len(per_q):,}; NDCG@10 = {per_q.mean():.4f}")
     print("распределение NDCG@10 по выдачам:")
