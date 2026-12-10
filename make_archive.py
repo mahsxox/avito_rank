@@ -4,7 +4,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FILES = ["run.py", "eda.py", "check_shift.py", "diagnose.py", "README.md",
-         "requirements.txt", ".gitignore"]
+         "requirements.txt", ".gitignore",
+         "phase0.py", "phase1.py", "phase2.py", "phase3.py",
+         "phase4.py", "phase5.py", "phase6.py"]
 DIRS = ["rank"]
 OUT = ROOT / "avito_rank_solution.zip"
 

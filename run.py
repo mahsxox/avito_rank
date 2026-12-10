@@ -24,7 +24,6 @@ def main():
     ap.add_argument("--force", action="store_true", help="пересчитать признаки")
     ap.add_argument("--reuse", action="store_true", help="не переобучать финальные модели")
     ap.add_argument("--no-pack", action="store_true")
-    ap.add_argument("--no-tune-weights", action="store_true")
     a = ap.parse_args()
 
     if a.mode == "eda":
@@ -33,14 +32,12 @@ def main():
     elif a.mode == "features":
         pipeline.prepare_features(a.data, a.art, force=a.force)
     elif a.mode == "val":
-        pipeline.run_validation(a.data, a.art, a.val_day, a.rounds,
-                                tune_weights=not a.no_tune_weights)
+        pipeline.run_validation(a.data, a.art, a.val_day, a.rounds)
     elif a.mode == "submit":
         pipeline.run_submit(a.data, a.art, a.out, pack=not a.no_pack, reuse=a.reuse)
     else:
         pipeline.prepare_features(a.data, a.art, force=a.force)
-        pipeline.run_validation(a.data, a.art, a.val_day, a.rounds,
-                                tune_weights=not a.no_tune_weights)
+        pipeline.run_validation(a.data, a.art, a.val_day, a.rounds)
         pipeline.run_submit(a.data, a.art, a.out, pack=not a.no_pack, reuse=a.reuse)
 
 

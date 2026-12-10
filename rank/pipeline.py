@@ -14,7 +14,9 @@ import pandas as pd
 from . import data
 from .features import FEATURES, build_features, fit_text_models, global_text_stats
 from .metrics import ndcg_at, ndcg_per_query
-from .models import ENSEMBLE, MODELS, predict, rank_avg, train_model
+from .models import (
+    ENSEMBLE, ENSEMBLE_WEIGHTS, MODELS, predict, rank_avg, train_model,
+)
 
 
 def _log(msg: str) -> None:
@@ -81,7 +83,7 @@ def _weights_grid(n: int = 3, step: float = 0.1) -> list[tuple[float, ...]]:
 
 
 def run_validation(data_dir: str, art: str, val_day: int = 4,
-                   rounds: int = 2500, tune_weights: bool = True) -> pd.DataFrame:
+                   rounds: int = 2500, tune_weights: bool = False) -> pd.DataFrame:
     paths = _paths(art)
     tr_all, _ = prepare_features(data_dir, art)
     train = tr_all[tr_all["day"] < val_day].reset_index(drop=True)
@@ -106,21 +108,18 @@ def run_validation(data_dir: str, art: str, val_day: int = 4,
         with open(paths["models"] / f"val_{name}.pkl", "wb") as f:
             pickle.dump(model, f)
 
-    score = rank_avg(valid["search_id"], [preds[n] for n in ENSEMBLE])
-    equal = ndcg_at(valid, score)
+    # Веса фиксированы заранее по трём дням (d4/d3/d2). Подбор весов под один
+    # отложенный день переобучается: на дне 2 такие веса проигрывали равным.
+    weights = [ENSEMBLE_WEIGHTS.get(n, 0.0) for n in ENSEMBLE]
+    score = rank_avg(valid["search_id"], [preds[n] for n in ENSEMBLE], weights)
+    fixed = ndcg_at(valid, score)
+    rows.append({"method": "ensemble", "ndcg@10": fixed, "best_iter": 0,
+                 "weights": json.dumps(weights)})
+    _log(f"ensemble {weights}: NDCG@10 = {fixed:.4f}")
+
+    equal = ndcg_at(valid, rank_avg(valid["search_id"], [preds[n] for n in ENSEMBLE]))
     rows.append({"method": "ensemble_equal", "ndcg@10": equal, "best_iter": 0})
     _log(f"ensemble equal: NDCG@10 = {equal:.4f}")
-
-    weights = [1.0 / len(ENSEMBLE)] * len(ENSEMBLE)
-    best_score = equal
-    if tune_weights:
-        for w in _weights_grid(len(ENSEMBLE)):
-            s = ndcg_at(valid, rank_avg(valid["search_id"], [preds[n] for n in ENSEMBLE], list(w)))
-            if s > best_score + 1e-5:
-                best_score, weights = s, list(w)
-        rows.append({"method": "ensemble_tuned", "ndcg@10": best_score,
-                     "best_iter": 0, "weights": json.dumps(weights)})
-        _log(f"ensemble tuned: NDCG@10 = {best_score:.4f}, weights={weights}")
 
     res = pd.DataFrame(rows).sort_values("ndcg@10", ascending=False)
     res.to_csv(paths["results"], index=False)
@@ -141,7 +140,7 @@ def _rounds_for_final(name: str, meta: dict) -> int:
     best = meta.get("best_iter", {}).get(name)
     if best:
         return max(int(best * 1.15) + 20, 50)
-    return {"xendcg": 700, "xendcg2": 700, "click": 500}[name]
+    return {"xendcg": 700, "xendcg2": 700, "click": 500}.get(name, 700)
 
 
 def run_submit(data_dir: str, art: str, out: str = "submission.csv",

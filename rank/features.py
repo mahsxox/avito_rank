@@ -62,6 +62,34 @@ FEATURES = (
 )
 FEATURES = list(dict.fromkeys(FEATURES))
 
+# Именованные срезы признаков для ablations и разных моделей ансамбля.
+PCTR_FEATURES = list(dict.fromkeys(
+    [f for f in FEATURES if "pctr" in f.lower()]
+    + ["combo_rank", "rank_prod", "is_top_pctr"]))
+_TEXT_DERIVED = {f for f in FEATURES
+                 if f in TEXT_FEATURES
+                 or any(f == f"{c}_{s}" for c in TEXT_FEATURES
+                        for s in ("pct", "z", "maxdiff"))}
+TEXT_FEATURES_ALL = [f for f in FEATURES if f in _TEXT_DERIVED] + [
+    "pctr_x_ccos", "rank_prod", "combo_rank"]
+ITEM_FEATURES_ALL = [f for f in FEATURES
+                     if f.startswith(("ih_", "qi_"))
+                     or f in ("item_seen", "item_all_freq", "log_item_all_freq")]
+HIST_FEATURES_ALL = [f for f in FEATURES
+                     if f.startswith(("ih_", "qi_", "q_freq", "q_tgt"))
+                     or f in ("item_seen",)]
+
+
+def _without(drop: list[str]) -> list[str]:
+    bad = set(drop)
+    return [f for f in FEATURES if f not in bad]
+
+
+FEATURES_NO_PCTR = _without(PCTR_FEATURES)
+FEATURES_NO_HIST = _without(HIST_FEATURES_ALL)
+FEATURES_NO_ITEM = _without(ITEM_FEATURES_ALL)
+FEATURES_NO_TEXT = _without(TEXT_FEATURES_ALL)
+
 
 # ------------------------------------------------------------------ text models
 def fit_text_models(train: pd.DataFrame, test: pd.DataFrame,
@@ -97,8 +125,21 @@ def fit_text_models(train: pd.DataFrame, test: pd.DataFrame,
 
     idf = {term: float(word.idf_[idx]) for term, idx in word.vocabulary_.items() if " " not in term}
     default_idf = float(np.mean(word.idf_)) if len(word.idf_) else 1.0
+
+    # Отдельные срезы словаря: униграммы (без пробела) и биграммы (с пробелом).
+    names = word.get_feature_names_out()
+    uni_mask = np.array([(" " not in n) for n in names], dtype=bool)
+    bi_mask = ~uni_mask
+    # Средние длины для BM25 — по небольшой подвыборке текстов.
+    rng2 = np.random.default_rng(seed + 1)
+    q_s = q if len(q) <= 20_000 else q[rng2.choice(len(q), 20_000, replace=False)]
+    t_s = t if len(t) <= 20_000 else t[rng2.choice(len(t), 20_000, replace=False)]
+    avg_q_len = float(np.mean([len(tokenize(x)) for x in q_s])) or 1.0
+    avg_t_len = float(np.mean([len(tokenize(x)) for x in t_s])) or 1.0
     return {"word": word, "char": char, "hash24": hash24, "hash46": hash46,
-            "idf": idf, "default_idf": default_idf}
+            "idf": idf, "default_idf": default_idf,
+            "word_uni_mask": uni_mask, "word_bi_mask": bi_mask,
+            "avg_q_len": avg_q_len, "avg_t_len": avg_t_len}
 
 
 def _token_features(qs: list[str], ts: list[str], idf: dict, default_idf: float):
@@ -169,6 +210,90 @@ def text_features(df: pd.DataFrame, models: dict) -> pd.DataFrame:
             out[col][start:end] = shared / denom
         out["ccont"][start:end] = 0.5 * (out["c24"][start:end] + out["c46"][start:end])
     return pd.DataFrame(out, index=df.index)
+
+
+# ------------------------------------------------------------------ text level 2
+# Дополнительные текстовые признаки: BM25 в обе стороны, позиция первого
+# совпадения, покрытие начала заголовка, отдельные uni/bi-граммы.
+EXTRA_TEXT_FEATURES = [
+    "bm25_q2t", "bm25_t2q", "first_pos", "prefix_cover", "first_in_title",
+    "idf_first_q", "wuni_cos", "wbi_cos",
+]
+EXTRA_REL_FEATURES = ["bm25_q2t", "first_pos", "wuni_cos", "wbi_cos"]
+EXTRA_MAXDIFF_FEATURES = ["bm25_q2t"]
+EXTRA_FEATURES_REL = (
+    [f"{c}_pct" for c in EXTRA_REL_FEATURES]
+    + [f"{c}_z" for c in EXTRA_REL_FEATURES]
+    + [f"{c}_maxdiff" for c in EXTRA_MAXDIFF_FEATURES]
+)
+
+
+def text_features2(df: pd.DataFrame, models: dict) -> pd.DataFrame:
+    """BM25 и позиционные текстовые признаки. Считается чанками, как text_features."""
+    n = len(df)
+    out = {c: np.zeros(n, dtype=np.float32) for c in EXTRA_TEXT_FEATURES}
+    idf, dflt = models["idf"], models["default_idf"]
+    avg_q, avg_t = models["avg_q_len"], models["avg_t_len"]
+    uni_idx = np.flatnonzero(models["word_uni_mask"])
+    bi_idx = np.flatnonzero(models["word_bi_mask"])
+    k1, b = 1.2, 0.75
+    q_all, t_all = df["query"].to_numpy(), df["title"].to_numpy()
+
+    for start in range(0, n, CHUNK):
+        end = min(start + CHUNK, n)
+        qs = [normalize(x) for x in q_all[start:end]]
+        ts = [normalize(x) for x in t_all[start:end]]
+
+        Qw, Tw = models["word"].transform(qs), models["word"].transform(ts)
+        for idx, col in [(uni_idx, "wuni_cos"), (bi_idx, "wbi_cos")]:
+            Qs, Ts = Qw[:, idx], Tw[:, idx]
+            qn = np.sqrt(np.asarray(Qs.multiply(Qs).sum(axis=1)).ravel())
+            tn = np.sqrt(np.asarray(Ts.multiply(Ts).sum(axis=1)).ravel())
+            out[col][start:end] = _row_dot(Qs, Ts) / (qn * tn + 1e-9)
+
+        for i, (q, t) in enumerate(zip(qs, ts)):
+            qt, tt = tokenize(q), tokenize(t)
+            qset, tset = set(qt), set(tt)
+            tcnt, qcnt = Counter(tt), Counter(qt)
+            dl, dq = len(tt) or 1, len(qt) or 1
+            s = 0.0
+            for w in qt:
+                tf = tcnt.get(w, 0)
+                if tf:
+                    s += idf.get(w, dflt) * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avg_t))
+            out["bm25_q2t"][start + i] = s
+            s = 0.0
+            for w in tt:
+                tf = qcnt.get(w, 0)
+                if tf:
+                    s += idf.get(w, dflt) * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dq / avg_q))
+            out["bm25_t2q"][start + i] = s
+            fp = 1.0
+            for j, w in enumerate(tt):
+                if w in qset:
+                    fp = j / dl
+                    break
+            out["first_pos"][start + i] = fp
+            k = min(3, len(tt))
+            out["prefix_cover"][start + i] = (
+                sum(1 for w in tt[:k] if w in qset) / k if k else 0.0)
+            out["first_in_title"][start + i] = 1.0 if tt and tt[0] in qset else 0.0
+            out["idf_first_q"][start + i] = (
+                idf.get(qt[0], dflt) if qt and qt[0] in tset else 0.0)
+    return pd.DataFrame(out, index=df.index)
+
+
+def extra_relative_features(df: pd.DataFrame, search_id) -> pd.DataFrame:
+    x = pd.DataFrame(index=df.index)
+    g = df.groupby(search_id, sort=False)
+    for c in EXTRA_REL_FEATURES:
+        x[f"{c}_pct"] = g[c].rank(pct=True, method="average").astype(np.float32)
+        mean = g[c].transform("mean")
+        std = g[c].transform("std").replace(0, np.nan)
+        x[f"{c}_z"] = ((df[c] - mean) / std).fillna(0).astype(np.float32)
+    for c in EXTRA_MAXDIFF_FEATURES:
+        x[f"{c}_maxdiff"] = (df[c] - g[c].transform("max")).astype(np.float32)
+    return x
 
 
 # ------------------------------------------------------------------ base features
