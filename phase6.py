@@ -45,12 +45,23 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
 
     feats = pd.read_parquet(ART / "train_features.parquet")
+    res_path = OUT / "results.csv"
     rows = []
+    done = set()
+    if res_path.exists():
+        old = pd.read_csv(res_path)
+        rows = old.to_dict("records")
+        done = {(int(r["day"]), r["config"]) for _, r in old.iterrows()}
+        log(f"продолжаю: уже готово {sorted(done)}")
+
     for day in a.days:
         tr = feats[feats["day"] < day].reset_index(drop=True)
         va = feats[feats["day"] == day].reset_index(drop=True)
         log(f"--- день {day} ---")
         for name, extra in CONFIGS.items():
+            if (day, name) in done and (OUT / f"{name}_d{day}.npy").exists():
+                log(f"{name:>14}: пропускаю, уже посчитан")
+                continue
             params = dict(XENDCG_PARAMS, **extra)
             t0 = time.time()
             m = train_generic(tr, va, params, features=FEATURES, kind="rank",
@@ -62,7 +73,7 @@ def main() -> None:
                          "best_iter": int(m.best_iteration or 0),
                          "sec": round(time.time() - t0)})
             log(f"{name:>14}: {sc:.4f} iter={m.best_iteration} ({time.time() - t0:.0f} c)")
-            pd.DataFrame(rows).to_csv(OUT / "results.csv", index=False)
+            pd.DataFrame(rows).to_csv(res_path, index=False)
 
     tab = pd.DataFrame(rows)
     piv = tab.pivot_table(index="config", columns="day", values="ndcg@10")

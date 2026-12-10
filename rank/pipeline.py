@@ -12,10 +12,14 @@ import numpy as np
 import pandas as pd
 
 from . import data
-from .features import FEATURES, build_features, fit_text_models, global_text_stats
+from .features import (
+    CATEGORICAL_FEATURES, FEATURES, FEATURES_AB, build_features, fit_text_models,
+    global_text_stats,
+)
 from .metrics import ndcg_at, ndcg_per_query
 from .models import (
-    ENSEMBLE, ENSEMBLE_WEIGHTS, MODELS, predict, rank_avg, train_model,
+    ENSEMBLE, ENSEMBLE_WEIGHTS, MODELS, XENDCG_PARAMS, XENDCG_PARAMS_2,
+    predict, rank_avg, train_generic, train_model,
 )
 
 
@@ -23,22 +27,24 @@ def _log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def _paths(art: str) -> dict:
+def _paths(art: str, feature_set: str = "v1") -> dict:
     art = Path(art)
     art.mkdir(parents=True, exist_ok=True)
+    suffix = "" if feature_set == "v1" else f"_{feature_set}"
     return {
         "art": art,
-        "train": art / "train_features.parquet",
-        "test": art / "test_features.parquet",
-        "meta": art / "meta.json",
-        "results": art / "results.csv",
+        "train": art / f"train_features{suffix}.parquet",
+        "test": art / f"test_features{suffix}.parquet",
+        "meta": art / f"meta{suffix}.json",
+        "results": art / f"results{suffix}.csv",
         "models": art / "models",
-        "val_pred": art / "val_predictions.npz",
+        "val_pred": art / f"val_predictions{suffix}.npz",
     }
 
 
-def prepare_features(data_dir: str, art: str, force: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
-    paths = _paths(art)
+def prepare_features(data_dir: str, art: str, force: bool = False,
+                     feature_set: str = "v1") -> tuple[pd.DataFrame, pd.DataFrame]:
+    paths = _paths(art, feature_set)
     if not force and paths["train"].exists() and paths["test"].exists():
         _log(f"читаю кэш признаков: {paths['train']}")
         return pd.read_parquet(paths["train"]), pd.read_parquet(paths["test"])
@@ -60,14 +66,20 @@ def prepare_features(data_dir: str, art: str, force: bool = False) -> tuple[pd.D
                     tr_feat.reset_index(drop=True)], axis=1)
     te = pd.concat([test[["search_id", "item_id", "day"]].reset_index(drop=True),
                     te_feat.reset_index(drop=True)], axis=1)
-    for c in FEATURES:
-        tr[c] = tr[c].astype(np.float32)
-        te[c] = te[c].astype(np.float32)
+    # Категориальные колонки оставляем целыми, остальные — float32.
+    for c in FEATURES_AB:
+        if c not in tr.columns:
+            continue
+        dtype = np.int32 if c in CATEGORICAL_FEATURES else np.float32
+        tr[c] = tr[c].astype(dtype)
+        te[c] = te[c].astype(dtype)
     _log(f"сохраняю признаки: {paths['train']}")
     tr.to_parquet(paths["train"], index=False)
     te.to_parquet(paths["test"], index=False)
-    paths["meta"].write_text(json.dumps({"prior": prior, "features": FEATURES}, ensure_ascii=False),
-                             encoding="utf-8")
+    paths["meta"].write_text(
+        json.dumps({"prior": prior, "features": FEATURES_AB, "feature_set": feature_set},
+                   ensure_ascii=False),
+        encoding="utf-8")
     _log(f"готово за {time.time() - t0:.0f} c")
     return tr, te
 
@@ -197,6 +209,52 @@ def run_submit(data_dir: str, art: str, out: str = "submission.csv",
         subprocess.run(cmd, check=True)
         # pack_submission.py пишет в текстовом режиме, и на Windows строки
         # получаются \r\n. Приводим к \n, как в эталонном packed_sample_submission.csv.
+        raw = packed.read_bytes().replace(b"\r\n", b"\n")
+        packed.write_bytes(raw)
+    return out_df
+
+
+def run_submit_custom(data_dir: str, art: str, feature_set: str, features: list[str],
+                      out: str = "submission.csv", rounds: tuple[int, int] = (700, 700),
+                      recency_tau: float | None = None,
+                      categorical_features: list[str] | None = None,
+                      pack: bool = True) -> pd.DataFrame:
+    """Сабмит двумя seed'ами XENDCG на произвольном наборе признаков (v3)."""
+    tr, te = prepare_features(data_dir, art, feature_set=feature_set)
+    _log(f"кастомный сабмит: {len(tr):,} строк train, признаки={len(features)}, "
+         f"rounds={rounds}, tau={recency_tau}")
+    preds = []
+    for i, (params, n) in enumerate(zip((XENDCG_PARAMS, XENDCG_PARAMS_2), rounds)):
+        _log(f"обучаю seed {i + 1}: {n} деревьев")
+        model = train_generic(tr, None, params, features=features, kind="rank",
+                              rounds=n, recency_tau=recency_tau,
+                              categorical_features=categorical_features)
+        preds.append(predict(model, te))
+    score = rank_avg(te["search_id"], preds, [0.5, 0.5])
+    if not np.isfinite(score).all():
+        raise ValueError("в итоговом score есть NaN/inf")
+
+    sub = te[["search_id", "item_id"]].copy()
+    sub["score"] = score
+    sample = data.load_sample(data_dir)
+    data.check_keys(te, sample)
+    out_df = sample[["search_id", "item_id"]].merge(
+        sub, on=["search_id", "item_id"], how="left", validate="one_to_one", sort=False)
+    if out_df["score"].isna().any():
+        raise ValueError("не всем парам из sample_submission достался score")
+    out_path = Path(out)
+    out_df.to_csv(out_path, index=False, lineterminator="\n")
+    _log(f"сохранено {out_path}: {len(out_df):,} строк")
+
+    if pack:
+        packed = out_path.with_name("submission-top10.txt")
+        packed.unlink(missing_ok=True)
+        script = Path(data_dir) / "pack_submission.py"
+        cmd = ["python", str(script), str(out_path),
+               "--candidates", str(Path(data_dir) / "test.csv.gz"),
+               "--output", str(packed)]
+        _log("упаковываю: " + " ".join(cmd))
+        subprocess.run(cmd, check=True)
         raw = packed.read_bytes().replace(b"\r\n", b"\n")
         packed.write_bytes(raw)
     return out_df

@@ -24,13 +24,15 @@ def main():
     ap.add_argument("--force", action="store_true", help="пересчитать признаки")
     ap.add_argument("--reuse", action="store_true", help="не переобучать финальные модели")
     ap.add_argument("--no-pack", action="store_true")
+    ap.add_argument("--feature-set", default="v1", help="v1 (базовый) или v3 (расширенный)")
     a = ap.parse_args()
 
     if a.mode == "eda":
         import eda
         eda.main(a.data)
     elif a.mode == "features":
-        pipeline.prepare_features(a.data, a.art, force=a.force)
+        pipeline.prepare_features(a.data, a.art, force=a.force,
+                                  feature_set=a.feature_set)
     elif a.mode == "val":
         pipeline.run_validation(a.data, a.art, a.val_day, a.rounds)
     elif a.mode == "submit":

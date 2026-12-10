@@ -62,6 +62,30 @@ FEATURES = (
 )
 FEATURES = list(dict.fromkeys(FEATURES))
 
+# --- v3: контекст выдачи, тип запроса и нормализация истории на экспозицию. ---
+# category/location_id константны внутри выдачи, но для деревьев это не мешает:
+# сплит по ним изолирует подгруппы и включает разные взаимодействия по категориям.
+CATEGORICAL_FEATURES = ["category", "location_id"]
+CONTEXT_FEATURES = [
+    "category", "location_id", "log_category_freq", "log_location_freq",
+    "category_pctr_mean",
+]
+QUERY_TYPE_FEATURES = [
+    "q_has_digit", "q_has_latin", "q_digit_ratio", "q_latin_ratio",
+    "q_short", "q_brand_like",
+]
+# Счётчики истории растут с числом доступных дней: для train-дня d это d дней,
+# для test — все дни train. Делим на экспозицию, чтобы распределения совпали.
+EXPOSURE_FEATURES = [
+    "hist_days", "q_freq_rate", "log_q_freq_rate", "ih_n_rate", "log_ih_n_rate",
+    "qi_n_rate", "log_qi_n_rate",
+]
+
+FEATURES_A = list(dict.fromkeys(FEATURES + CONTEXT_FEATURES + QUERY_TYPE_FEATURES))
+FEATURES_B = list(dict.fromkeys(FEATURES + EXPOSURE_FEATURES))
+FEATURES_AB = list(dict.fromkeys(
+    FEATURES + CONTEXT_FEATURES + QUERY_TYPE_FEATURES + EXPOSURE_FEATURES))
+
 # Именованные срезы признаков для ablations и разных моделей ансамбля.
 PCTR_FEATURES = list(dict.fromkeys(
     [f for f in FEATURES if "pctr" in f.lower()]
@@ -301,7 +325,28 @@ def global_text_stats(train: pd.DataFrame, test: pd.DataFrame) -> dict:
     """Частоты текстов запросов/объявлений по train+test (без target)."""
     q = pd.concat([train["query"], test["query"]], ignore_index=True).map(normalize)
     items = pd.concat([train["item_id"], test["item_id"]], ignore_index=True)
-    return {"q": q.value_counts().to_dict(), "item": items.value_counts().to_dict()}
+    out = {"q": q.value_counts().to_dict(), "item": items.value_counts().to_dict()}
+
+    # v3: контекст выдачи. Всё считается по train+test и не использует target.
+    if "category" in train.columns and "category" in test.columns:
+        cat = pd.concat([train["category"], test["category"]], ignore_index=True)
+        loc = pd.concat([train["location_id"], test["location_id"]], ignore_index=True)
+        out["cat"] = cat.value_counts().to_dict()
+        out["loc"] = loc.value_counts().to_dict()
+        # Компактные коды 0..N-1: LightGBM не любит разреженные категориальные значения.
+        out["cat_map"] = {v: i for i, v in enumerate(sorted(cat.dropna().unique()))}
+        out["loc_map"] = {v: i for i, v in enumerate(sorted(loc.dropna().unique()))}
+        pctr = pd.concat([
+            train[["category", "pctr"]], test[["category", "pctr"]],
+        ], ignore_index=True).dropna(subset=["category"])
+        out["cat_pctr"] = pctr.groupby("category")["pctr"].mean().to_dict()
+    else:
+        out["cat"] = {}
+        out["loc"] = {}
+        out["cat_map"] = {}
+        out["loc_map"] = {}
+        out["cat_pctr"] = {}
+    return out
 
 
 def base_features(df: pd.DataFrame, stats: dict | None = None) -> pd.DataFrame:
@@ -328,6 +373,34 @@ def base_features(df: pd.DataFrame, stats: dict | None = None) -> pd.DataFrame:
     tn = df["title"].map(normalize)
     x["query_len"] = qn.str.len().astype(np.float32)
     x["query_words"] = df["query"].map(word_count).astype(np.float32)
+
+    # v3: контекст выдачи (константа внутри search_id) и тип запроса.
+    if "category" in df.columns:
+        cat_raw = df["category"]
+        loc_raw = df["location_id"]
+    else:
+        cat_raw = pd.Series(np.nan, index=df.index)
+        loc_raw = pd.Series(np.nan, index=df.index)
+    cat_stats = (stats or {}).get("cat", {})
+    loc_stats = (stats or {}).get("loc", {})
+    cat_pctr = (stats or {}).get("cat_pctr", {})
+    cat_map = (stats or {}).get("cat_map", {})
+    loc_map = (stats or {}).get("loc_map", {})
+    x["category"] = cat_raw.map(cat_map).fillna(-1).astype(np.int32)
+    x["location_id"] = loc_raw.map(loc_map).fillna(-1).astype(np.int32)
+    x["log_category_freq"] = np.log1p(cat_raw.map(cat_stats).fillna(0)).astype(np.float32)
+    x["log_location_freq"] = np.log1p(loc_raw.map(loc_stats).fillna(0)).astype(np.float32)
+    x["category_pctr_mean"] = cat_raw.map(cat_pctr).fillna(0).astype(np.float32)
+
+    raw_q = df["query"].fillna("").astype(str)
+    q_len = qn.str.len().clip(lower=1)
+    x["q_has_digit"] = qn.str.contains(r"\d", regex=True).astype(np.float32)
+    x["q_has_latin"] = qn.str.contains(r"[a-z]", regex=True).astype(np.float32)
+    x["q_digit_ratio"] = (qn.str.count(r"\d") / q_len).astype(np.float32)
+    x["q_latin_ratio"] = (qn.str.count(r"[a-z]") / q_len).astype(np.float32)
+    x["q_short"] = (df["query"].map(word_count) <= 2).astype(np.float32)
+    x["q_brand_like"] = raw_q.str.match(r"^[A-ZА-ЯЁ]").fillna(False).astype(np.float32)
+
     x["title_len"] = df["title"].str.len().astype(np.float32)
     x["title_words"] = df["title"].map(word_count).astype(np.float32)
     x["has_digit"] = df["title"].str.contains(r"\d", regex=True).astype(np.float32)
@@ -391,6 +464,18 @@ def _merge_hist(part: pd.DataFrame, item, query, qi) -> pd.DataFrame:
     return out[[c for c in HIST_FEATURES if c in out.columns]]
 
 
+def _add_exposure(out: pd.DataFrame, hist_days: float) -> pd.DataFrame:
+    """Нормализует счётчики истории на число доступных дней экспозиции."""
+    out = out.copy()
+    hd = max(float(hist_days), 1.0)
+    out["hist_days"] = np.float32(hist_days)
+    for src, dst in (("q_freq", "q_freq_rate"), ("ih_n", "ih_n_rate"),
+                     ("qi_n", "qi_n_rate")):
+        out[dst] = (out[src].astype(np.float32) / hd).astype(np.float32)
+        out["log_" + dst] = np.log1p(out[dst]).astype(np.float32)
+    return out
+
+
 def history_features(target: pd.DataFrame, source: pd.DataFrame,
                      prior: float | None = None) -> pd.DataFrame:
     """
@@ -402,12 +487,14 @@ def history_features(target: pd.DataFrame, source: pd.DataFrame,
     if "target" not in target.columns:
         # test: история — весь train
         item, query, qi = _aggregates(source, prior)
-        return _merge_hist(target, item, query, qi)
+        out = _merge_hist(target, item, query, qi)
+        return _add_exposure(out, float(source["day"].nunique()))
     parts = []
     for day in sorted(target["day"].unique()):
         hist = source[source["day"] < day]
         item, query, qi = _aggregates(hist, prior)
-        parts.append(_merge_hist(target[target["day"] == day], item, query, qi))
+        part = _merge_hist(target[target["day"] == day], item, query, qi)
+        parts.append(_add_exposure(part, float(hist["day"].nunique())))
     return pd.concat(parts).reindex(target.index)
 
 
@@ -447,7 +534,7 @@ def build_features(df: pd.DataFrame, models: dict, stats: dict | None = None,
             out[c] = 0.0
     rel = relative_features(out, df["search_id"])
     out = pd.concat([out, rel], axis=1)
-    for c in FEATURES:
+    for c in FEATURES_AB:
         if c not in out.columns:
             out[c] = 0.0
     return out

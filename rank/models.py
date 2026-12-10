@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 
 from .features import (
-    FEATURES, FEATURES_NO_HIST, FEATURES_NO_ITEM, FEATURES_NO_PCTR, FEATURES_NO_TEXT,
+    FEATURES, FEATURES_A, FEATURES_AB, FEATURES_B, FEATURES_NO_HIST,
+    FEATURES_NO_ITEM, FEATURES_NO_PCTR, FEATURES_NO_TEXT,
 )
 
 XENDCG_PARAMS = dict(
@@ -43,6 +44,9 @@ PRESETS = {
     "no_item": FEATURES_NO_ITEM,
     "no_pctr": FEATURES_NO_PCTR,
     "no_text": FEATURES_NO_TEXT,
+    "a": FEATURES_A,
+    "b": FEATURES_B,
+    "ab": FEATURES_AB,
 }
 
 MODELS = {
@@ -98,9 +102,20 @@ def _regression_data(df: pd.DataFrame, features: list[str] | None = None):
     return d, d[features], d["target"].to_numpy(dtype=np.float32)
 
 
+def _sample_weight(d: pd.DataFrame, tau: float | None) -> np.ndarray | None:
+    """Веса свежести: exp((day - max_day) / tau), среднее 1."""
+    if tau is None or "day" not in d.columns or d.empty:
+        return None
+    w = np.exp((d["day"].to_numpy(dtype=np.float64) - float(d["day"].max())) / float(tau))
+    mean = w.mean()
+    return (w / mean).astype(np.float64) if mean > 0 else None
+
+
 def train_generic(train_df: pd.DataFrame, valid_df: pd.DataFrame | None, params: dict,
                   features: list[str] | None = None, kind: str = "rank",
-                  rounds: int = 3000, early_stopping: int = 100):
+                  rounds: int = 3000, early_stopping: int = 100,
+                  recency_tau: float | None = None,
+                  categorical_features: list[str] | None = None):
     """
     Универсальное обучение LightGBM.
 
@@ -109,38 +124,51 @@ def train_generic(train_df: pd.DataFrame, valid_df: pd.DataFrame | None, params:
       * ``binary``     — target > 0;
       * ``multiclass`` — классы 0/1/2;
       * ``regression`` — target как число 0/1/3.
+
+    recency_tau — если задан, строки взвешиваются по свежести дня.
+    categorical_features — имена колонок, которые LightGBM трактует как категориальные.
     """
     import lightgbm as lgb
 
     features = features or FEATURES
+    cat = [c for c in (categorical_features or []) if c in features]
     if kind == "rank":
         dtr, Xtr, ytr, gtr = _rank_data(train_df, features)
-        dtrain = lgb.Dataset(Xtr, label=ytr, group=gtr, free_raw_data=False)
+        dtrain = lgb.Dataset(Xtr, label=ytr, group=gtr,
+                             weight=_sample_weight(dtr, recency_tau),
+                             categorical_feature=cat or "auto", free_raw_data=False)
         valid = []
         if valid_df is not None:
             _, Xva, yva, gva = _rank_data(valid_df, features)
-            valid = [lgb.Dataset(Xva, label=yva, group=gva, reference=dtrain)]
+            valid = [lgb.Dataset(Xva, label=yva, group=gva, reference=dtrain,
+                                 categorical_feature=cat or "auto")]
     elif kind == "binary":
         dtr, Xtr, ytr = _binary_data(train_df, features)
-        dtrain = lgb.Dataset(Xtr, label=ytr, free_raw_data=False)
+        dtrain = lgb.Dataset(Xtr, label=ytr, weight=_sample_weight(dtr, recency_tau),
+                             categorical_feature=cat or "auto", free_raw_data=False)
         valid = []
         if valid_df is not None:
             _, Xva, yva = _binary_data(valid_df, features)
-            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain)]
+            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain,
+                                 categorical_feature=cat or "auto")]
     elif kind == "multiclass":
         dtr, Xtr, ytr = _multiclass_data(train_df, features)
-        dtrain = lgb.Dataset(Xtr, label=ytr, free_raw_data=False)
+        dtrain = lgb.Dataset(Xtr, label=ytr, weight=_sample_weight(dtr, recency_tau),
+                             categorical_feature=cat or "auto", free_raw_data=False)
         valid = []
         if valid_df is not None:
             _, Xva, yva = _multiclass_data(valid_df, features)
-            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain)]
+            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain,
+                                 categorical_feature=cat or "auto")]
     elif kind == "regression":
         dtr, Xtr, ytr = _regression_data(train_df, features)
-        dtrain = lgb.Dataset(Xtr, label=ytr, free_raw_data=False)
+        dtrain = lgb.Dataset(Xtr, label=ytr, weight=_sample_weight(dtr, recency_tau),
+                             categorical_feature=cat or "auto", free_raw_data=False)
         valid = []
         if valid_df is not None:
             _, Xva, yva = _regression_data(valid_df, features)
-            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain)]
+            valid = [lgb.Dataset(Xva, label=yva, reference=dtrain,
+                                 categorical_feature=cat or "auto")]
     else:
         raise ValueError(f"неизвестный kind: {kind}")
 
@@ -163,13 +191,16 @@ def predict_with(model, df: pd.DataFrame, features: list[str] | None = None) -> 
 
 def train_model(name: str, train_df: pd.DataFrame, valid_df: pd.DataFrame | None = None,
                 rounds: int = 3000, early_stopping: int = 80,
-                features: list[str] | None = None):
+                features: list[str] | None = None,
+                recency_tau: float | None = None,
+                categorical_features: list[str] | None = None):
     cfg = MODELS[name]
     if features is None:
         features = PRESETS[cfg.get("features", "full")]
     return train_generic(train_df, valid_df, cfg["params"], features=features,
                          kind=cfg["kind"], rounds=rounds,
-                         early_stopping=early_stopping)
+                         early_stopping=early_stopping, recency_tau=recency_tau,
+                         categorical_features=categorical_features)
 
 
 def predict(model, df: pd.DataFrame, features: list[str] | None = None) -> np.ndarray:
