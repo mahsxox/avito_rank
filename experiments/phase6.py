@@ -5,9 +5,11 @@ Phase 6: последние дешёвые рычаги для XENDCG.
   * learning_rate 0.015.
 
 Сначала день 4 + день 3. Если конфиг лучше на обоих, проверяем на дне 2.
-Запуск: python phase6.py [--check-day2]
+Запуск: python experiments/phase6.py [--check-day2]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

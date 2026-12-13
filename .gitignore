@@ -1,11 +1,22 @@
+# данные и артефакты
 artifacts/
 models/
 data/*.csv
 data/*.gz
-submission.csv
-submission-top10.txt
+colab_bundle/
+catboost_info/
+
+# промежуточные файлы и сырые сабмиты
+submission*.csv
+submissions/*.csv
+/submission*-top10.txt
 *.zip
 *.log
+
+# кэши
+*.npy
+*.npz
+*.parquet
 .idea/
 .venv/
 __pycache__/

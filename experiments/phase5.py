@@ -5,9 +5,11 @@ Phase 5: финальный отбор рецепта ансамбля на тр
 День 2 — контрольный: он не участвовал в подборе гиперпараметров.
 Рецепт выбираем по среднему NDCG@10 и по худшему дню, а не по одному дню.
 
-Запуск: python phase5.py
+Запуск: python experiments/phase5.py
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import json
 import time

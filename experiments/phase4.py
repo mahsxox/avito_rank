@@ -2,9 +2,11 @@
 Phase 4: проверка выбранного рецепта на дне 2 (он не участвовал в подборе
 гиперпараметров и весов ансамбля). Если рецепт честный, он улучшает и день 2.
 
-Запуск: python phase4.py [--day 2]
+Запуск: python experiments/phase4.py [--day 2]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

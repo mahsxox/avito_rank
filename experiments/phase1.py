@@ -6,9 +6,11 @@ Phase 1: подбор гиперпараметров XENDCG.
 меньший learning rate и более сильную регуляризацию. Сравнение — по среднему
 NDCG@10 за день 3 + день 4, плюс отдельно каждый день.
 
-Запуск: python phase1.py [--days 4 3]
+Запуск: python experiments/phase1.py [--days 4 3]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

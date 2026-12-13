@@ -4,11 +4,13 @@ Phase 2: текстовые признаки второго уровня (BM25, 
 Считаются только новые текстовые колонки и добавляются к уже готовому кэшу
 признаков — историю и базу пересчитывать не нужно.
 
-  python phase2.py --build          # artifacts/*_features_v2.parquet
-  python phase2.py --eval           # сравнение v1 / v2 на днях 3 и 4
-  python phase2.py                  # build + eval
+  python experiments/phase2.py --build          # artifacts/*_features_v2.parquet
+  python experiments/phase2.py --eval           # сравнение v1 / v2 на днях 3 и 4
+  python experiments/phase2.py                  # build + eval
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

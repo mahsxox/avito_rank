@@ -10,10 +10,12 @@ Pre-registered сетка:
   AB_w   — AB + recency-веса.
 
 Сначала дни 4 и 3. Если кандидат проходит гейт (d3 >= +0.005, d4 >= +0.001),
-отдельно запускается день 2: python phase7.py --days 2.
-Запуск: python phase7.py [--days 4 3] [--rounds 2500]
+отдельно запускается день 2: python experiments/phase7.py --days 2.
+Запуск: python experiments/phase7.py [--days 4 3] [--rounds 2500]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

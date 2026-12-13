@@ -28,7 +28,7 @@ def main():
     a = ap.parse_args()
 
     if a.mode == "eda":
-        import eda
+        from tools import eda
         eda.main(a.data)
     elif a.mode == "features":
         pipeline.prepare_features(a.data, a.art, force=a.force,

@@ -3,9 +3,11 @@ Phase 3: перцентильный ансамбль. Жадно добавля�
 NDCG@10 за день 3 + день 4, чтобы не подбирать веса под один день.
 
 Берёт все сохранённые предсказания из artifacts/phase0, phase1, phase2.
-Запуск: python phase3.py [--days 4 3] [--steps 8]
+Запуск: python experiments/phase3.py [--days 4 3] [--steps 8]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

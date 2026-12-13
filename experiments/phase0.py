@@ -7,9 +7,11 @@ Phase 0: быстрые диагностики, где реально лежит
   * альтернативные цели: регрессия L1/L2/Tweedie, multiclass, двухступенчатый contact.
 
 Результат: artifacts/phase0/results.csv и предсказания artifacts/phase0/*.npz.
-Запуск: python phase0.py [--days 4 3]
+Запуск: python experiments/phase0.py [--days 4 3]
 """
 from __future__ import annotations
+
+import _bootstrap  # noqa: F401
 
 import argparse
 import json

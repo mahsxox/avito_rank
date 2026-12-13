@@ -2,16 +2,14 @@
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-FILES = ["run.py", "eda.py", "check_shift.py", "diagnose.py", "README.md",
-         "requirements.txt", ".gitignore",
-         "phase0.py", "phase1.py", "phase2.py", "phase3.py",
-         "phase4.py", "phase5.py", "phase6.py", "phase7.py"]
-DIRS = ["rank"]
-OUT = ROOT / "avito_rank_solution.zip"
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ["run.py", "README.md", "requirements.txt", ".gitignore"]
+DIRS = ["rank", "experiments", "tools", "colab"]
+OUT = ROOT / "artifacts" / "avito_rank_solution.zip"
 
 
 def main() -> None:
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(OUT, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name in FILES:
             p = ROOT / name
