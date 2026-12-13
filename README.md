@@ -189,8 +189,33 @@ T4 GPU и выполни ячейку `final test encoder`. Скачай `be_cos
 **Вариант 2. Скачать готовые.** [Colab с выполненными ячейками](PLACEHOLDER).
 Забери оттуда те же два файла в `artifacts/colab/`.
 
-Бандл и готовые файлы лежат по ссылке выше, в git они не входят. Дальше сборка
-финального кандидата:
+Бандл и готовые файлы лежат по ссылке выше, в git они не входят.
+
+**Если готового бандла нет, собери его локально.** Бандл собирается из кэша
+признаков и артефактов базового ансамбля: предсказаний OOF на днях 2, 3 и 4 и
+файла `submission.csv` с оценками test. Эти артефакты создает базовый прогон из
+раздела 2.
+
+```powershell
+python experiments/phase5.py
+
+python run.py val --data data --art artifacts --val-day 4
+
+python run.py submit --data data --art artifacts --out submission.csv
+
+python colab/prepare_bundle.py --data data --art artifacts --submission submission.csv --out colab_bundle --topk 50
+
+python colab/pack_bundle.py --src colab_bundle --out avito_colab_bundle.zip
+```
+
+`phase5` считает предсказания OOF для дней 2, 3 и 4, `submit` создает
+`submission.csv`, `prepare_bundle` собирает каталог `colab_bundle`, а
+`pack_bundle` упаковывает его в `avito_colab_bundle.zip`. Загрузи архив в
+`MyDrive/avito_rank/`. Обучение в `phase5` занимает заметное время; если
+каталог `artifacts/phase5` уже есть, шаг можно пропустить. Архив занимает
+около 260 МБ.
+
+Дальше сборка финального кандидата:
 
 ```powershell
 python experiments/phase15_semantic_submit.py --be-train artifacts/colab/be_cos_f9_train.parquet --be-test artifacts/colab/be_cos_f9_test.parquet --tag f9 --out submissions/submission-f9.csv
