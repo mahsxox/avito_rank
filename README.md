@@ -10,6 +10,9 @@
 **Платформа: 0.30399922** на 10 466 выдачах. Это лучший из пяти отправленных
 кандидатов, две попытки из семи остались в запасе.
 
+Финальная цифра это базовый ансамбль плюс семантический реранк по `be_cos`.
+Раздел «Как воспроизвести» начинается именно с финального кандидата.
+
 Валидация - "вперед по времени": для дня `d` модель обучается на днях `< d`.
 День 2 не участвовал в подборе гиперпараметров и весов, это контроль честности.
 
@@ -176,18 +179,63 @@ XENDCG + click + Tweedie + multiclass давала 0.3026-0.3032, а два си
 
 ## Как воспроизвести
 
+**Первым идет финальный кандидат.** Цифра `0.30399922` это базовый ансамбль плюс
+семантический реранк. Команды `run.py submit` из второго раздела дают только
+базовый уровень `0.29855365`: энкодер в них не участвует.
+
+### 1. Финальный сабмит: combo6 + fold-9 (0.30399922)
+
+Нужны данные, кэш признаков и два файла `be_cos` от fold-9 энкодера.
+
 ```bash
 pip install -r requirements.txt
 # положить train.csv.gz, test.csv.gz, sample_submission.csv в data/
 
-python run.py features --data data --art artifacts   # признаки + кэш (15-20 мин CPU)
-python run.py val      --data data --art artifacts --val-day 4
-python run.py val      --data data --art artifacts --val-day 3   # контрольная точка
-python run.py val      --data data --art artifacts --val-day 2   # честный контроль рецепта
-python run.py submit   --data data --art artifacts --out submission.csv
+python run.py features --data data --art artifacts   # 15-20 мин CPU
+
+# скачать из Colab в artifacts/colab/:
+#   be_cos_f9_train.parquet
+#   be_cos_f9_test.parquet
+
+python experiments/phase15_semantic_submit.py \
+  --be-train artifacts/colab/be_cos_f9_train.parquet \
+  --be-test  artifacts/colab/be_cos_f9_test.parquet \
+  --tag f9 --out submissions/submission-f9.csv
+
+python tools/verify_submission.py \
+  submissions/submission-f9.csv submissions/submission-f9-top10.txt
 ```
 
-Повторный сабмит без переобучения, модели уже лежат в `artifacts/models/`:
+`phase15` обучает 6 моделей (raw, gpct, rel по два сида) на всех днях train и
+пишет `submissions/submission-f9-top10.txt`. Обучение занимает около 10 минут
+CPU после кэша признаков. Результат должен побайтово совпасть с файлом
+`submissions/submission-f9-top10.txt` из репозитория.
+
+**Откуда взять `be_cos`.** Fold-9 энкодер учится на всех днях 0-4 и кодирует
+train и test. Это ячейка `final test encoder` в `colab/03_biencoder_mnr.ipynb`;
+пошаговая инструкция и требования к файлам лежат в `colab/README_colab.md`,
+раздел 4a. Без этих двух parquet финальный кандидат не воспроизводится:
+`run.py` кодировщик не обучает.
+
+### 2. Базовый ансамбль без энкодера (0.29855365)
+
+Это промежуточная точка, а не финал. Она проверяет ядро и служит базой для
+семантики.
+
+```bash
+python run.py val --data data --art artifacts --val-day 2   # честный контроль
+python run.py val --data data --art artifacts --val-day 3   # контрольная точка
+python run.py val --data data --art artifacts --val-day 4   # основная, оставить последней
+python run.py submit --data data --art artifacts --out submission.csv
+```
+
+Важно: `submit` берет число деревьев из последней валидации. Поэтому день 4
+запускается непосредственно перед `submit`; иначе финальные модели получат
+итерации контрольного дня и результат сместится. При таком порядке команды
+побайтово воспроизводят `submissions/submission-top10.txt` с платформенным
+результатом `0.29855365`.
+
+Повторная сборка без переобучения, модели уже лежат в `artifacts/models/`:
 
 ```bash
 python run.py submit --data data --art artifacts --out submission.csv --reuse
@@ -207,8 +255,7 @@ python data/pack_submission.py submission.csv \
   --candidates data/test.csv.gz --output submission-top10.txt
 ```
 
-Семантическая часть воспроизводится в Colab, инструкции и контекст лежат
-в `colab/README_colab.md`. Исторические эксперименты запускаются из корня:
+Исторические эксперименты запускаются из корня:
 
 ```bash
 python experiments/phase14_combo.py
@@ -242,4 +289,6 @@ artifacts/             локальный кэш, в git не входит
 
 LightGBM обучается с `deterministic=True`, `force_row_wise=True` и фиксированными
 seed. Признаки и ансамбль детерминированы, результат на CPU повторяется. Кэш
-признаков лежит в `artifacts/` и пересчитывается флагом `--force`.
+признаков лежит в `artifacts/` и пересчитывается флагом `--force`. Проверено:
+пересчет признаков с нуля и повторное обучение дают те же метрики, а базовый
+сабмит и финальный `f9` воспроизводятся побайтово.
