@@ -187,7 +187,7 @@ XENDCG + click + Tweedie + multiclass давала 0.3026-0.3032, а два си
 
 Нужны данные, кэш признаков и два файла `be_cos` от fold-9 энкодера.
 
-```bash
+```powershell
 pip install -r requirements.txt
 # положить train.csv.gz, test.csv.gz, sample_submission.csv в data/
 
@@ -197,14 +197,13 @@ python run.py features --data data --art artifacts   # 15-20 мин CPU
 #   be_cos_f9_train.parquet
 #   be_cos_f9_test.parquet
 
-python experiments/phase15_semantic_submit.py \
-  --be-train artifacts/colab/be_cos_f9_train.parquet \
-  --be-test  artifacts/colab/be_cos_f9_test.parquet \
-  --tag f9 --out submissions/submission-f9.csv
+python experiments/phase15_semantic_submit.py --be-train artifacts/colab/be_cos_f9_train.parquet --be-test artifacts/colab/be_cos_f9_test.parquet --tag f9 --out submissions/submission-f9.csv
 
-python tools/verify_submission.py \
-  submissions/submission-f9.csv submissions/submission-f9-top10.txt
+python tools/verify_submission.py submissions/submission-f9.csv submissions/submission-f9-top10.txt
 ```
+
+Команды записаны одной строкой, чтобы одинаково работать в PowerShell и bash.
+В PowerShell обратный слэш не переносит строку.
 
 `phase15` обучает 6 моделей (raw, gpct, rel по два сида) на всех днях train и
 пишет `submissions/submission-f9-top10.txt`. Обучение занимает около 10 минут
@@ -222,7 +221,7 @@ train и test. Это ячейка `final test encoder` в `colab/03_biencoder_m
 Это промежуточная точка, а не финал. Она проверяет ядро и служит базой для
 семантики.
 
-```bash
+```powershell
 python run.py val --data data --art artifacts --val-day 2   # честный контроль
 python run.py val --data data --art artifacts --val-day 3   # контрольная точка
 python run.py val --data data --art artifacts --val-day 4   # основная, оставить последней
@@ -237,7 +236,7 @@ python run.py submit --data data --art artifacts --out submission.csv
 
 Повторная сборка без переобучения, модели уже лежат в `artifacts/models/`:
 
-```bash
+```powershell
 python run.py submit --data data --art artifacts --out submission.csv --reuse
 ```
 
@@ -250,14 +249,13 @@ python run.py submit --data data --art artifacts --out submission.csv --reuse
 
 Проверка формата и упаковка вручную:
 
-```bash
-python data/pack_submission.py submission.csv \
-  --candidates data/test.csv.gz --output submission-top10.txt
+```powershell
+python data/pack_submission.py submission.csv --candidates data/test.csv.gz --output submission-top10.txt
 ```
 
 Исторические эксперименты запускаются из корня:
 
-```bash
+```powershell
 python experiments/phase14_combo.py
 python tools/check_shift.py
 ```
