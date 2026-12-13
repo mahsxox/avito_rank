@@ -168,6 +168,8 @@ XENDCG + click + Tweedie + multiclass давала 0.3026-0.3032, а два си
 
 ### 1. Финальный сабмит: combo6 + fold-9 (0.30399922)
 
+**⚠️ Внимание! Команда run.py submit без Colab-бандла воспроизводит только базовый уровень 0.2985. Финальный результат 0.3040 требует шагов с энкодером, описанных ниже.**
+
 Нужны данные, кэш признаков и два файла `be_cos` от fold-9 энкодера.
 
 ```powershell
@@ -181,17 +183,17 @@ Fold-9 энкодер учится на всех днях 0-4 и кодируе�
 `final test encoder` в `colab/03_biencoder_mnr.ipynb`. Без двух файлов `be_cos`
 финальный кандидат не воспроизводится: `run.py` кодировщик не обучает.
 
-**Вариант 1. Собрать самому.** Загрузи `avito_colab_bundle.zip` в
-`MyDrive/avito_rank/`, открой `colab/03_biencoder_mnr.ipynb` в Colab, включи
-T4 GPU и выполни ячейку `final test encoder`. Скачай `be_cos_f9_train.parquet`
+**Вариант 1. Собрать самому.** Загрузить `avito_colab_bundle.zip` в
+`MyDrive/avito_rank/`, открыть `colab/03_biencoder_mnr.ipynb` в Colab, включить
+T4 GPU и выполнить ячейку `final test encoder`. Скачать `be_cos_f9_train.parquet`
 и `be_cos_f9_test.parquet` в `artifacts/colab/`. Ориентир от 30 до 60 минут.
 
-**Вариант 2. Скачать готовые.** [Colab с выполненными ячейками](PLACEHOLDER).
-Забери оттуда те же два файла в `artifacts/colab/`.
+**Вариант 2. Скачать готовые.** [Colab с выполненными ячейками](https://drive.google.com/drive/folders/1O12j0nCmTpwft_NOuM9PHKdQpXzbYgoW?usp=sharing).
+Те же два файла в `artifacts/colab/`.
 
 Бандл и готовые файлы лежат по ссылке выше, в git они не входят.
 
-**Если готового бандла нет, собери его локально.** Бандл собирается из кэша
+**Если готового бандла нет, соберите его локально.** Бандл собирается из кэша
 признаков и артефактов базового ансамбля: предсказаний OOF на днях 2, 3 и 4 и
 файла `submission.csv` с оценками test. Эти артефакты создает базовый прогон из
 раздела 2.
@@ -210,10 +212,10 @@ python colab/pack_bundle.py --src colab_bundle --out avito_colab_bundle.zip
 
 `phase5` считает предсказания OOF для дней 2, 3 и 4, `submit` создает
 `submission.csv`, `prepare_bundle` собирает каталог `colab_bundle`, а
-`pack_bundle` упаковывает его в `avito_colab_bundle.zip`. Загрузи архив в
+`pack_bundle` упаковывает его в `avito_colab_bundle.zip`. Загрузите архив в
 `MyDrive/avito_rank/`. Обучение в `phase5` занимает заметное время; если
 каталог `artifacts/phase5` уже есть, шаг можно пропустить. Архив занимает
-около 260 МБ.
+около 250 МБ.
 
 Дальше сборка финального кандидата:
 
